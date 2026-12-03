@@ -112,6 +112,17 @@ int read_file(char *filename, char **out, int *out_len) {
   return 0;
 }
 
+int get_mime_type(char *target, char **out) {
+  if (target == NULL || out == NULL || strlen(target) <= 1) {
+    return 1;
+  }
+  char *dot = strrchr(target, '.');
+  if (dot == NULL || dot == target) {
+    return 1;
+  }
+  *out = dot + 1;
+  return 0;
+}
 
 int main(int argc, char *argv[]) {
   char *address = DEFAULT_ADDRESS;
@@ -268,9 +279,17 @@ int main(int argc, char *argv[]) {
             }
             if (read_file(req_line.target + 1, &body, &body_len) != 0) {
               fprintf(stderr, "read_file() failed (%d)\n", errno);
-              return 1;
+              // should exit?
+              // return 1;
+              status = "404 Not Found";
+            } else {
+              status = "200 OK";
             }
-            printf("%.*s", body_len, body);
+            get_mime_type(req_line.target, &mime_type);
+            if (strcmp(mime_type, "js") == 0) {
+              mime_type = "javascript";
+            }
+            printf("%s\n", mime_type);
           }
           free(line);
         }
