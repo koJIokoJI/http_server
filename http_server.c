@@ -15,6 +15,18 @@ typedef struct {
   char *version;
 } RequestLine;
 
+int sendall(int sfd, char *data, int response_len) {
+  size_t sent = 0;
+  while (sent < response_len) {
+    ssize_t n = send(sfd, data + sent, response_len - sent, 0);
+    if (n <= 0) {
+      break;
+    }
+    sent += (size_t)n;
+  }
+  return sent;
+}
+
 void print_addr_info(struct sockaddr *addr, socklen_t addr_len) {
   char addr_buf[NI_MAXHOST];
   char port_buf[NI_MAXSERV];
@@ -279,8 +291,6 @@ int main(int argc, char *argv[]) {
             }
             if (read_file(req_line.target + 1, &body, &body_len) != 0) {
               fprintf(stderr, "read_file() failed (%d)\n", errno);
-              // should exit?
-              // return 1;
               status = "404 Not Found";
             } else {
               status = "200 OK";
@@ -289,7 +299,20 @@ int main(int argc, char *argv[]) {
             if (strcmp(mime_type, "js") == 0) {
               mime_type = "javascript";
             }
-            printf("%s\n", mime_type);
+            char headers[1024];
+            int headers_len = snprintf(
+              headers, sizeof headers,
+              "HTTP/1.1 %s\r\n"
+              "Content-Type: text/%s\r\n"
+              "Content-Length: %d\r\n"
+              "Cache-Control: no-store\r\n"
+              "Connection: close\r\n"
+              "\r\n",
+              status, mime_type, body_len
+            );
+
+            sendall(i, headers, headers_len);
+            sendall(i, body, body_len);
           }
           free(line);
         }
