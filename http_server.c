@@ -8,6 +8,20 @@
 #define DEFAULT_ADDRESS "127.0.0.1"
 #define DEFAULT_PORT "42069"
 
+void print_addr_info(struct sockaddr *addr, socklen_t addr_len) {
+  char addr_buf[NI_MAXHOST];
+  char port_buf[NI_MAXSERV];
+  getnameinfo(
+    addr,
+    addr_len,
+    addr_buf, NI_MAXHOST,
+    port_buf, NI_MAXSERV,
+    NI_NUMERICHOST | NI_NUMERICSERV
+  );
+  printf("client address: %s\n", addr_buf);
+  printf("client port: %s\n", port_buf);
+}
+
 int main(int argc, char *argv[]) {
   char *address = DEFAULT_ADDRESS;
   char *port = DEFAULT_PORT;
@@ -36,17 +50,10 @@ int main(int argc, char *argv[]) {
   hints.ai_next     = NULL;
 
   int c = getaddrinfo(address, port, &hints, &server_addr);
-  char server_addr_buf[NI_MAXHOST];
-  char server_port_buf[NI_MAXSERV];
-  getnameinfo(
+  print_addr_info(
     server_addr->ai_addr,
-    server_addr->ai_addrlen,
-    server_addr_buf, NI_MAXHOST,
-    server_port_buf, NI_MAXSERV,
-    NI_NUMERICHOST | NI_NUMERICSERV
+    server_addr->ai_addrlen
   );
-  printf("server address: %s\n", server_addr_buf);
-  printf("server port: %s\n", server_port_buf);
 
   int server_sock;
   int yes = 1;
@@ -95,18 +102,11 @@ int main(int argc, char *argv[]) {
       fprintf(stderr, "accept() failed (%d)\n", errno);
       return 1;
     }
-    char client_addr_buf[NI_MAXHOST];
-    char client_port_buf[NI_MAXSERV];
-    getnameinfo(
-      (struct sockaddr*)&client_addr,
-      client_addr_len,
-      client_addr_buf, NI_MAXHOST,
-      client_port_buf, NI_MAXSERV,
-      NI_NUMERICHOST | NI_NUMERICSERV
-    );
     printf("\nnew connection:\n");
-    printf("client address: %s\n", client_addr_buf);
-    printf("client port: %s\n", client_port_buf);
+    print_addr_info(
+      (struct sockaddr*)&client_addr,
+      client_addr_len
+    );
 
     printf("\nclosing client socket (%d)...\n", client_sock);
     shutdown(client_sock, SHUT_RDWR);
