@@ -55,7 +55,7 @@ int main(int argc, char *argv[]) {
     server_addr->ai_addrlen
   );
 
-  int server_sock;
+  int server_sock, max_sock;
   int yes = 1;
 
   server_sock = socket(
@@ -90,29 +90,53 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+  fd_set sockets;
+  FD_ZERO(&sockets);
+  FD_SET(server_sock, &sockets);
+  max_sock = server_sock;
+
   while (1) {
-    struct sockaddr_storage client_addr;
-    socklen_t client_addr_len = sizeof(client_addr);
-    int client_sock = accept(
-      server_sock,
-      (struct sockaddr*)&client_addr,
-      &client_addr_len
-    );
-    if (client_sock < 0) {
-      fprintf(stderr, "accept() failed (%d)\n", errno);
-      return 1;
+    struct timeval timeout = {1, 0};
+    fd_set reads = sockets;
+    int ready = select(max_sock + 1, &reads, 0, 0, &timeout);
+    if (ready < 0) {
+      break;
     }
-    printf("\nnew connection:\n");
-    print_addr_info(
-      (struct sockaddr*)&client_addr,
-      client_addr_len
-    );
-
-    printf("\nclosing client socket (%d)...\n", client_sock);
-    shutdown(client_sock, SHUT_RDWR);
-    close(client_sock);
-
-    break;
+    for (int i = 0; i <= max_sock; i++) {
+      if (FD_ISSET(i, &reads)) {
+        if (i == server_sock) {
+          struct sockaddr_storage client_addr;
+          socklen_t client_addr_len = sizeof(client_addr);
+          int client_sock = accept(
+            server_sock,
+            (struct sockaddr*)&client_addr,
+            &client_addr_len
+          );
+          if (client_sock < 0) {
+            fprintf(stderr, "accept() failed (%d)\n", errno);
+            return 1;
+          }
+          printf("\nnew connection:\n");
+          print_addr_info(
+            (struct sockaddr*)&client_addr,
+            client_addr_len
+          );
+        } else {
+          char request_buf[1024];
+          int recv_bytes = recv(
+            i, request_buf,
+            sizeof(request_buf), 0
+          );
+          if (recv_bytes < 0) {
+            FD_CLR(i, &sockets);
+            printf("\nclosing client socket (%d)...\n", i);
+            shutdown(i, SHUT_RDWR);
+            close(i);
+            continue;
+          }
+        }
+      }
+    }
   }
 
   printf("\nclosing server socket (%d)...\n", server_sock);
