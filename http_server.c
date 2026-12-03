@@ -1,12 +1,19 @@
 #include <sys/socket.h>
 #include <errno.h>
 #include <netdb.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 #define DEFAULT_ADDRESS "127.0.0.1"
 #define DEFAULT_PORT "42069"
+
+typedef struct {
+  char *method;
+  char *target;
+  char *version;
+} RequestLine;
 
 void print_addr_info(struct sockaddr *addr, socklen_t addr_len) {
   char addr_buf[NI_MAXHOST];
@@ -20,6 +27,40 @@ void print_addr_info(struct sockaddr *addr, socklen_t addr_len) {
   );
   printf("client address: %s\n", addr_buf);
   printf("client port: %s\n", port_buf);
+}
+
+int parse_request_line(char *line, RequestLine *out) {
+  if (line == NULL || out == NULL || strlen(line) <= 1) {
+    return 1;
+  }
+  char *first_space = strchr(line, ' ');
+  if (first_space == NULL || first_space == line) {
+    return 1;
+  }
+
+  char *target = first_space + 1;
+  if (*target == '\0' || *target == ' ') {
+    return 1;
+  }
+
+  char *second_space = strchr(target, ' ');
+  if (second_space == NULL || second_space == target) {
+    return 1;
+  }
+
+  char *version = second_space + 1;
+  if (*version == '\0' || strchr(version, ' ') != NULL) {
+    return 1;
+  }
+
+  *first_space  = '\0';
+  *second_space = '\0';
+
+  out->method  = line;
+  out->target  = target;
+  out->version = version;
+
+  return 0;
 }
 
 int main(int argc, char *argv[]) {
@@ -116,24 +157,56 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "accept() failed (%d)\n", errno);
             return 1;
           }
-          printf("\nnew connection:\n");
+          FD_SET(client_sock, &sockets);
+          if (client_sock > max_sock) {
+            max_sock = client_sock;
+          }
+          printf("\nnew connection\n");
           print_addr_info(
             (struct sockaddr*)&client_addr,
             client_addr_len
           );
         } else {
-          char request_buf[1024];
-          int recv_bytes = recv(
+          int  buf_size = 1024;
+          char request_buf[buf_size];
+          int  recv_bytes = recv(
             i, request_buf,
-            sizeof(request_buf), 0
+            buf_size, 0
           );
-          if (recv_bytes < 0) {
+          if (recv_bytes < 1) {
             FD_CLR(i, &sockets);
             printf("\nclosing client socket (%d)...\n", i);
             shutdown(i, SHUT_RDWR);
             close(i);
             continue;
           }
+
+          char        *line;
+          RequestLine request_line;
+          for (char *p = request_buf; ; p++) {
+            if (*p == '\n') {
+              size_t len = (size_t)(p - request_buf);
+              line = malloc(len + 1);
+              if (line == NULL) {
+                fprintf(stderr, "malloc() failed (%d)\n", errno);
+                return 1;
+              }
+              memcpy(line, request_buf, len);
+              line[len] = '\0';
+              if (parse_request_line(line, &request_line) != 0) {
+                fprintf(stderr, "parse_request_line() failed (%d)\n", errno);
+                return 1;
+              }
+              break;
+            }
+          }
+          printf(
+            "request line: %s %s %s\n",
+            request_line.method,
+            request_line.target,
+            request_line.version
+          );
+          free(line);
         }
       }
     }
