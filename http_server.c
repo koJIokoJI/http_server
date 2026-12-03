@@ -41,16 +41,9 @@ int main(int argc, char *argv[]) {
   getnameinfo(
     server_addr->ai_addr,
     server_addr->ai_addrlen,
-    server_addr_buf,
-    sizeof(server_addr_buf),
-    NULL, 0, NI_NUMERICHOST
-  );
-  getnameinfo(
-    server_addr->ai_addr,
-    server_addr->ai_addrlen,
-    NULL, 0,
-    server_port_buf, sizeof server_port_buf,
-    NI_NUMERICSERV
+    server_addr_buf, NI_MAXHOST,
+    server_port_buf, NI_MAXSERV,
+    NI_NUMERICHOST | NI_NUMERICSERV
   );
   printf("server address: %s\n", server_addr_buf);
   printf("server port: %s\n", server_port_buf);
@@ -107,22 +100,15 @@ int main(int argc, char *argv[]) {
     getnameinfo(
       (struct sockaddr*)&client_addr,
       client_addr_len,
-      client_addr_buf,
-      sizeof(client_addr_buf),
-      NULL, 0, NI_NUMERICHOST
-    );
-    getnameinfo(
-      (struct sockaddr*)&client_addr,
-      client_addr_len,
-      NULL, 0,
-      client_port_buf, sizeof server_port_buf,
-      NI_NUMERICSERV
+      client_addr_buf, NI_MAXHOST,
+      client_port_buf, NI_MAXSERV,
+      NI_NUMERICHOST | NI_NUMERICSERV
     );
     printf("\nnew connection:\n");
     printf("client address: %s\n", client_addr_buf);
     printf("client port: %s\n", client_port_buf);
 
-  printf("\nclosing client socket (%d)...\n", client_sock);
+    printf("\nclosing client socket (%d)...\n", client_sock);
     shutdown(client_sock, SHUT_RDWR);
     close(client_sock);
 
