@@ -63,6 +63,56 @@ int parse_request_line(char *line, RequestLine *out) {
   return 0;
 }
 
+int read_file(char *filename, char **out, int *out_len) {
+  char _filename[512] = "./";
+  strcat(_filename, filename);
+  FILE *fp = fopen(_filename, "r");
+  if (fp == NULL) {
+    fprintf(stderr, "fopen() failed (%d)\n", errno);
+    return 1;
+  }
+  size_t capacity  = 1024;
+  size_t len       = 0;
+  char   *file_buf = malloc(capacity);
+  if (file_buf == NULL) {
+    free(file_buf);
+    fclose(fp);
+    return 1;
+  }
+  while (1) {
+    if (len + 1 >= capacity) {
+      size_t new_capacity = capacity * 2;
+      char   *new_file_buf = realloc(file_buf, new_capacity);
+      if (new_file_buf == NULL) {
+        free(file_buf);
+        fclose(fp);
+        return 1;
+      }
+      capacity = new_capacity;
+      file_buf = new_file_buf;
+    }
+    size_t available  = capacity - len - 1;
+    size_t bytes_read = fread(file_buf + len, 1, available, fp);
+    len += bytes_read;
+    if (bytes_read < available) {
+      if (ferror(fp)) {
+        free(file_buf);
+        fclose(fp);
+        return 1;
+      }
+      break;
+    }
+  }
+  file_buf[len] = '\0';
+  fclose(fp);
+
+  *out     = file_buf;
+  *out_len = len;
+
+  return 0;
+}
+
+
 int main(int argc, char *argv[]) {
   char *address = DEFAULT_ADDRESS;
   char *port = DEFAULT_PORT;
@@ -168,9 +218,9 @@ int main(int argc, char *argv[]) {
           );
         } else {
           int  buf_size = 1024;
-          char request_buf[buf_size];
+          char req_buf[buf_size];
           int  recv_bytes = recv(
-            i, request_buf,
+            i, req_buf,
             buf_size, 0
           );
           if (recv_bytes < 1) {
@@ -182,18 +232,18 @@ int main(int argc, char *argv[]) {
           }
 
           char        *line;
-          RequestLine request_line;
-          for (char *p = request_buf; ; p++) {
+          RequestLine req_line;
+          for (char *p = req_buf; ; p++) {
             if (*p == '\n') {
-              size_t len = (size_t)(p - request_buf);
+              size_t len = (size_t)(p - req_buf);
               line = malloc(len + 1);
               if (line == NULL) {
                 fprintf(stderr, "malloc() failed (%d)\n", errno);
                 return 1;
               }
-              memcpy(line, request_buf, len);
+              memcpy(line, req_buf, len);
               line[len] = '\0';
-              if (parse_request_line(line, &request_line) != 0) {
+              if (parse_request_line(line, &req_line) != 0) {
                 fprintf(stderr, "parse_request_line() failed (%d)\n", errno);
                 return 1;
               }
@@ -202,10 +252,26 @@ int main(int argc, char *argv[]) {
           }
           printf(
             "request line: %s %s %s\n",
-            request_line.method,
-            request_line.target,
-            request_line.version
+            req_line.method,
+            req_line.target,
+            req_line.version
           );
+
+          char *body;
+          int  body_len;
+          char *status;
+          char *mime_type;
+
+          if (strcmp(req_line.method, "GET") == 0) {
+            if (strcmp(req_line.target, "/") == 0) {
+              req_line.target = "/index.html";
+            }
+            if (read_file(req_line.target + 1, &body, &body_len) != 0) {
+              fprintf(stderr, "read_file() failed (%d)\n", errno);
+              return 1;
+            }
+            printf("%.*s", body_len, body);
+          }
           free(line);
         }
       }
