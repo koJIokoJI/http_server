@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #define DEFAULT_ADDRESS "127.0.0.1"
 #define DEFAULT_PORT "42069"
@@ -14,6 +15,25 @@ typedef struct {
   char *target;
   char *version;
 } RequestLine;
+
+int find_file(char *dir, char *filename) {
+  DIR *d = opendir(dir);
+  if (d == NULL) {
+    return 1;
+  }
+  struct dirent *entry;
+  while ((entry = readdir(d)) != NULL) {
+    char *name = entry->d_name;
+    if (strcmp(name, "..") == 0 || strcmp(name, ".") == 0) {
+      continue;
+    }
+    if (strcmp(name, filename) == 0) {
+      return 0;
+    }
+  }
+  closedir(d);
+  return 1;
+}
 
 int sendall(int sfd, char *data, int response_len) {
   size_t sent = 0;
@@ -163,7 +183,7 @@ int main(int argc, char *argv[]) {
   hints.ai_addr     = NULL;
   hints.ai_next     = NULL;
 
-  int c = getaddrinfo(address, port, &hints, &server_addr);
+  getaddrinfo(address, port, &hints, &server_addr);
   print_addr_info(
     server_addr->ai_addr,
     server_addr->ai_addrlen
@@ -274,7 +294,7 @@ int main(int argc, char *argv[]) {
             }
           }
           printf(
-            "request line: %s %s %s\n",
+            "%s %s %s\n",
             req_line.method,
             req_line.target,
             req_line.version
@@ -289,11 +309,17 @@ int main(int argc, char *argv[]) {
             if (strcmp(req_line.target, "/") == 0) {
               req_line.target = "/index.html";
             }
-            if (read_file(req_line.target + 1, &body, &body_len) != 0) {
-              fprintf(stderr, "read_file() failed (%d)\n", errno);
-              status = "404 Not Found";
-            } else {
+            if (find_file(".", req_line.target) == 0) {
               status = "200 OK";
+              read_file(req_line.target + 1, &body, &body_len);
+            } else {
+              status = "404 Not Found";
+              if (find_file(".", "404.html") == 0) {
+                read_file("404.html", &body, &body_len);
+              } else {
+                body = "404";
+                body_len = strlen(body);
+              }
             }
             get_mime_type(req_line.target, &mime_type);
             if (strcmp(mime_type, "js") == 0) {
