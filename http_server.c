@@ -6,6 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <sys/stat.h>
 
 #define DEFAULT_ADDRESS "127.0.0.1"
 #define DEFAULT_PORT "42069"
@@ -15,25 +16,6 @@ typedef struct {
   char *target;
   char *version;
 } RequestLine;
-
-int find_file(char *dir, char *filename) {
-  DIR *d = opendir(dir);
-  if (d == NULL) {
-    return 1;
-  }
-  struct dirent *entry;
-  while ((entry = readdir(d)) != NULL) {
-    char *name = entry->d_name;
-    if (strcmp(name, "..") == 0 || strcmp(name, ".") == 0) {
-      continue;
-    }
-    if (strcmp(name, filename) == 0) {
-      return 0;
-    }
-  }
-  closedir(d);
-  return 1;
-}
 
 int sendall(int sfd, char *data, int response_len) {
   size_t sent = 0;
@@ -100,6 +82,14 @@ int parse_request_line(char *line, RequestLine *out) {
   return 0;
 }
 
+int file_exists(const char *path) {
+  struct stat info;
+
+  return path != NULL &&
+  stat(path, &info) == 0 &&
+  S_ISREG(info.st_mode);
+}
+
 int read_file(char *filename, char **out, int *out_len) {
   char _filename[512] = "./";
   strcat(_filename, filename);
@@ -163,7 +153,7 @@ int get_mime_type(char *target, char **out) {
 
 int main(int argc, char *argv[]) {
   char *address = DEFAULT_ADDRESS;
-  char *port = DEFAULT_PORT;
+  char *port    = DEFAULT_PORT;
 
   if (argc > 3) {
     fprintf(stderr, "usage: %s <address> <port>\n", argv[0]);
@@ -171,7 +161,7 @@ int main(int argc, char *argv[]) {
   }
   if (argc == 3) {
     address = argv[1];
-    port = argv[2];
+    port    = argv[2];
   }
   if (argc == 2) {
     address = argv[1];
@@ -314,12 +304,12 @@ int main(int argc, char *argv[]) {
             if (strcmp(req_line.target, "/") == 0) {
               req_line.target = "/index.html";
             }
-            if (find_file(".", req_line.target) == 0) {
+            if (file_exists(req_line.target + 1)) {
               status = "200 OK";
               read_file(req_line.target + 1, &body, &body_len);
             } else {
               status = "404 Not Found";
-              if (find_file(".", "404.html") == 0) {
+              if (file_exists("404.html")) {
                 read_file("404.html", &body, &body_len);
               } else {
                 body = "404";
