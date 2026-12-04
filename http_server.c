@@ -7,6 +7,8 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include "log.c"
+#include "log.h"
 
 #define DEFAULT_ADDRESS "127.0.0.1"
 #define DEFAULT_PORT "42069"
@@ -17,16 +19,23 @@ typedef struct {
   char *version;
 } RequestLine;
 
-int sendall(int sfd, char *data, int response_len) {
+ssize_t sendall(int socket, const char *data, size_t len) {
   size_t sent = 0;
-  while (sent < response_len) {
-    ssize_t n = send(sfd, data + sent, response_len - sent, 0);
-    if (n <= 0) {
-      break;
+
+  while (sent < len) {
+    ssize_t n = send(socket, data + sent, len - sent, MSG_NOSIGNAL);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return -1;
+    }
+    if (n == 0) {
+      return -1;
     }
     sent += (size_t)n;
   }
-  return sent;
+  return (ssize_t)sent;
 }
 
 void print_addr_info(struct sockaddr *addr, socklen_t addr_len) {
@@ -39,8 +48,8 @@ void print_addr_info(struct sockaddr *addr, socklen_t addr_len) {
     port_buf, NI_MAXSERV,
     NI_NUMERICHOST | NI_NUMERICSERV
   );
-  printf("client address: %s\n", addr_buf);
-  printf("client port: %s\n", port_buf);
+  log_debug("client address: %s", addr_buf);
+  log_debug("client port: %s", port_buf);
 }
 
 int parse_request_line(char *line, RequestLine *out) {
@@ -95,10 +104,10 @@ int read_file(char *filename, char **out, int *out_len) {
   strcat(_filename, filename);
   FILE *fp = fopen(_filename, "r");
   if (fp == NULL) {
-    fprintf(stderr, "fopen() failed (%d)\n", errno);
+    log_error("fopen() failed (%d)\n", errno);
     return 1;
   }
-  size_t capacity  = 1024;
+  size_t capacity  = 4096 * 2;
   size_t len       = 0;
   char   *file_buf = malloc(capacity);
   if (file_buf == NULL) {
@@ -152,11 +161,13 @@ int get_mime_type(char *target, char **out) {
 }
 
 int main(int argc, char *argv[]) {
+  log_set_level(LOG_INFO);
+
   char *address = DEFAULT_ADDRESS;
   char *port    = DEFAULT_PORT;
 
   if (argc > 3) {
-    fprintf(stderr, "usage: %s <address> <port>\n", argv[0]);
+    log_error("usage: %s <address> <port>", argv[0]);
     return 1;
   }
   if (argc == 3) {
@@ -199,23 +210,23 @@ int main(int argc, char *argv[]) {
     SO_REUSEADDR,
     &yes, sizeof(yes)
   );
-  printf("server socket: %d\n", server_sock);
+  log_debug("server socket: %d", server_sock);
 
-  printf("binding socket...\n");
+  log_debug("binding socket...");
   if(bind(
     server_sock,
     server_addr->ai_addr,
     server_addr->ai_addrlen
   ) != 0) {
-    fprintf(stderr, "bind() failed (%d)\n", errno);
+    log_error("bind() failed (%d)", errno);
     return 1;
   }
 
   freeaddrinfo(server_addr);
 
-  printf("listening...\n");
-  if (listen(server_sock, 10) < 0) {
-    fprintf(stderr, "listen() failed (%d)\n", errno);
+  log_info("listening...");
+  if (listen(server_sock, SOMAXCONN) < 0) {
+    log_error("listen() failed (%d)", errno);
     return 1;
   }
 
@@ -242,14 +253,14 @@ int main(int argc, char *argv[]) {
             &client_addr_len
           );
           if (client_sock < 0) {
-            fprintf(stderr, "accept() failed (%d)\n", errno);
+            log_error("accept() failed (%d)", errno);
             return 1;
           }
           FD_SET(client_sock, &sockets);
           if (client_sock > max_sock) {
             max_sock = client_sock;
           }
-          printf("\nnew connection\n");
+          log_debug("new connection");
           print_addr_info(
             (struct sockaddr*)&client_addr,
             client_addr_len
@@ -263,7 +274,7 @@ int main(int argc, char *argv[]) {
           );
           if (recv_bytes < 1) {
             FD_CLR(i, &sockets);
-            printf("\nclosing client socket (%d)...\n", i);
+            log_debug("closing client socket (%d)...", i);
             shutdown(i, SHUT_RDWR);
             close(i);
             continue;
@@ -276,20 +287,20 @@ int main(int argc, char *argv[]) {
               size_t len = (size_t)(p - req_buf);
               line = malloc(len + 1);
               if (line == NULL) {
-                fprintf(stderr, "malloc() failed (%d)\n", errno);
+                log_debug("malloc() failed (%d)", errno);
                 return 1;
               }
               memcpy(line, req_buf, len);
               line[len] = '\0';
               if (parse_request_line(line, &req_line) != 0) {
-                fprintf(stderr, "parse_request_line() failed (%d)\n", errno);
+                log_debug("parse_request_line() failed (%d)", errno);
                 return 1;
               }
               break;
             }
           }
-          printf(
-            "%s %s %s\n",
+          log_info(
+            "%s %s %s",
             req_line.method,
             req_line.target,
             req_line.version
@@ -316,11 +327,14 @@ int main(int argc, char *argv[]) {
                 body_len = strlen(body);
               }
             }
+
+            log_debug("body_len: %d", body_len);
+
             get_mime_type(req_line.target, &mime_type);
             if (strcmp(mime_type, "js") == 0) {
               mime_type = "javascript";
             }
-            char headers[1024];
+            char headers[512];
             int headers_len = snprintf(
               headers, sizeof headers,
               "HTTP/1.1 %s\r\n"
@@ -331,9 +345,10 @@ int main(int argc, char *argv[]) {
               "\r\n",
               status, mime_type, body_len
             );
+            log_debug("headers_len: %d", headers_len);
 
-            sendall(i, headers, headers_len);
-            sendall(i, body, body_len);
+            sendall(i, headers, (size_t)headers_len);
+            sendall(i, body, (size_t)body_len);
           }
           free(line);
         }
@@ -341,7 +356,7 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  printf("\nclosing server socket (%d)...\n", server_sock);
+  log_debug("closing server socket (%d)...", server_sock);
   shutdown(server_sock, SHUT_RDWR);
   close(server_sock);
 
