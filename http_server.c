@@ -88,6 +88,11 @@ int parse_request_line(char *line, RequestLine *out) {
   *first_space  = '\0';
   *second_space = '\0';
 
+  char *q_mark = strrchr(target, '?');
+  if (q_mark != NULL) {
+    *q_mark = '\0';
+  }
+
   out->method  = line;
   out->target  = target;
   out->version = version;
